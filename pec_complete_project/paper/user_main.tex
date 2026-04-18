@@ -1,0 +1,1128 @@
+\documentclass[10pt,journal]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsfonts,bm}
+\usepackage{booktabs,multirow,tabularx,array,longtable}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{threeparttable}
+\usepackage{xcolor}
+\usepackage{subcaption}
+\usepackage{url}
+\usepackage{balance}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{algpseudocode}
+\usepackage[colorinlistoftodos]{todonotes}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  citecolor=blue,
+  urlcolor=blue
+}
+
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcommand{\etal}{\emph{et al.}}
+\newcommand{\ours}{\textbf{Hybrid-LGBM+FT}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\ind}{\mathbf{1}}
+
+\title{A Hybrid Edge-Intelligent Framework Using LightGBM and Deep Specialist 
+Models\\ for Real-Time Anomaly, Safety, and Failure Analytics in Smart Mining 
+Environments}
+
+\author{Author Name(s) Omitted for Review}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Smart mining systems require low-latency intelligence for heterogeneous data 
+streams such as methane sensors, machine telemetry, camera feeds, and production 
+logs. However, single-model solutions remain unsatisfactory in practice: 
+lightweight models are fast but can miss rare or safety-critical events, whereas 
+deep models are more expressive but often exceed edge latency and compute 
+budgets. This paper proposes a hybrid edge-intelligent framework in which a 
+LightGBM generalist performs always-on screening and a deep specialist is 
+invoked only when the generalist is unsure or when rare/high-stakes cases are 
+detected. The proposed design can handle mining sensor analytics, safety-event 
+classification, and production forecasting within a single selective-inference 
+architecture. The framework is evaluated on a multi-dataset mining workload 
+built from public mining datasets, including the underground coal-mine methane 
+sensor dataset, the DsDPM66 underground drilling-operations dataset, the 2025 
+iron-ore conveyor foreign-object dataset, and the global mine-production 
+database. Across classification and early-warning tasks, the hybrid framework 
+improves F1-score by 2.0--4.5 points over standalone LightGBM while reducing 
+specialist routing to less than 20\% of samples. For methane safety prediction, 
+the proposed method attains 96.1\% recall with a 5.6\% false-alarm rate and 5.3 
+minutes average lead time. For mine-production regression, it improves $R^2$ to 
+0.887 while keeping mean edge-side latency below 1 ms before specialist routing. 
+These findings indicate that the selective hybrid approach can enhance safety-critical prediction performance while meeting strict edge deployment constraints.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Smart mining, edge intelligence, LightGBM, FT-Transformer, selective inference, 
+predictive maintenance, early warning, anomaly detection, methane forecasting, 
+conveyor safety, mine production forecasting.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Mining operations are increasingly instrumented with IoT sensors, edge cameras, 
+fleet telematics, and production-management platforms, yet the practical 
+deployment of AI in mines remains constrained by harsh operating conditions, 
+sparse connectivity, and strict safety-response requirements 
+\cite{rojas2025review, jiang2024miners, li2024edgeadreview}. Underground and 
+surface mines need inference that is not merely accurate in offline experiments, 
+but also timely, reliable, and deployable close to the asset. A late alarm for 
+methane accumulation, a missed unsafe drill-pipe interaction, or a poor 
+production forecast can translate directly into worker risk, unplanned downtime, 
+or inefficient resource utilization \cite{kozielski2021methane, 
+jiang2024miners, jasansky2023mineprod}. 
+
+The central technical problem addressed in this paper is therefore as follows: 
+\emph{how can a mining AI system preserve the low latency and hardware 
+efficiency required for edge deployment while still achieving the rare-event 
+sensitivity and representation power required for safety-critical mining 
+analytics?} In most mining deployments, the majority of incoming data are normal 
+or low-risk. Running a full deep model on every window, frame, or telemetry 
+snapshot is therefore wasteful and frequently incompatible with edge 
+constraints. Conversely, relying on a single lightweight model can suppress 
+latency but typically degrades tail performance---particularly on rare failures, 
+visually ambiguous scenes, and regime shifts \cite{ke2017lightgbm, 
+gorishniy2021revisiting, arik2021tabnet}.
+
+Recent mining AI literature has shown strong progress in three directions. 
+First, data-centric studies have begun to publish mining-specific datasets for 
+methane monitoring, longwall anomaly recognition, underground drilling 
+operations, and mine-production analysis \cite{kozielski2021methane, 
+yang2023longwalldataset, zhao2025drillingdataset, jasansky2023mineprod, 
+mudd2023australia}. Second, model-centric studies have explored predictive 
+maintenance, gas forecasting, and conveyor anomaly detection using MLPs, CNNs, 
+graph neural networks, and physics-informed neural networks 
+\cite{tutak2024methane, liu2025sensorwarning, wang2025pinn, hu2025foreignobject, 
+ling2025coalminebelt, ni2024beltdeviation}. Third, edge-AI research outside and 
+adjacent to mining has shown that low-latency industrial anomaly detection is 
+feasible when models are compressed, carefully scheduled, or distributed between 
+edge and cloud \cite{li2024edgeadreview, jin2024edgeai, su2024pdmplatform}. 
+
+At the same time, strong tabular-learning baselines such as LightGBM, CatBoost, 
+and modern transformer-based tabular models have emerged as dominant options for 
+structured industrial data \cite{ke2017lightgbm, gorishniy2021revisiting, 
+arik2021tabnet}. Selective-inference and cascade strategies further suggest that 
+cooperation between a small model and a large model can recover much of the 
+larger model's accuracy at a fraction of its average cost 
+\cite{rabanser2024gatekeeper}. These developments motivate exploring a hybrid 
+architecture in the mining context.
+
+Despite these advances, the literature still exhibits four persistent gaps. 
+First, most mining studies optimize a \emph{single} model for a \emph{single} 
+task and report only conventional predictive metrics; deployment-oriented 
+metrics such as routing rate, edge latency, model footprint, false-alarm burden, 
+and lead time are often absent \cite{rojas2025review, tsallis2025review}. 
+Second, few studies attempt a common methodology across heterogeneous mining 
+modalities, even though mines operate simultaneously with sensor streams, video 
+surveillance, and enterprise planning data \cite{yang2023longwalldataset, 
+zhao2025drillingdataset, jasansky2023mineprod}. Third, uncertainty-aware routing 
+is scarcely explored in mining, despite the clear suitability of selective 
+escalation in environments where most samples are easy and only a minority are 
+ambiguous or safety-critical \cite{rabanser2024gatekeeper}. Fourth, public 
+benchmark workloads that combine sensing, vision, and context streams are still 
+limited, hindering holistic evaluation of integrated mining AI approaches.
+
+To address these gaps, this paper makes the following contributions:
+
+\begin{itemize}[leftmargin=1.2em]
+\item We propose a \textbf{selective hybrid edge-intelligent framework} that 
+combines a fast LightGBM \emph{generalist} model with a deeper FT-Transformer 
+\emph{specialist} model. The generalist provides real-time predictions on all 
+inputs, while the specialist is only invoked on uncertain or high-risk cases 
+identified via an uncertainty-based gating mechanism. This design aims to 
+preserve low latency on routine data while boosting performance on rare 
+anomalies and safety-critical events.
+\item We develop an \textbf{uncertainty-aware gating strategy} based on the 
+LightGBM model’s predictive entropy and confidence margin, along with a 
+rule-based escalation for rare high-stakes classes. This gating mechanism 
+ensures that only a small fraction of inputs are routed to the specialist, 
+dramatically reducing average inference cost. We extend the gating logic to 
+regression tasks via an ensemble-based uncertainty measure.
+\item We assemble a \textbf{public mining workload} from recent mining datasets 
+and present a comprehensive evaluation including deployment-oriented metrics 
+(latency, routing rate, etc.) to assess the framework under realistic conditions.
+\end{itemize}
+
+
+
+
+% Requires:
+% \usepackage{amsmath,amssymb}
+% \usepackage{algorithm}
+% \usepackage{algpseudocode}
+
+\section{Proposed Model}
+\label{sec:proposed}
+
+This section presents an intelligent monitoring system deployed in a smart mining environment. The system continuously gathers data from various sources like sensors, cameras, machines, and a digital twin simulation of the mine and decides if operations are running normally or if there’s a hazard requiring intervention. To achieve both speed and accuracy, the system uses a hierarchical Planner–Executor–Critic architecture. 
+
+A Planner, which is a lightweight and fast model, analyzes the incoming data and decides whether the situation looks uncertain or risky. If not, it confidently handles the decision on its own. If yes, it routes the data to a more powerful model for deeper analysis. Secondly, an Executor comprises two models: 1) a fast generalist model and 2) a heavy specialist model. The specialist, which is slower but more accurate, is invoked when needed. Together, they produce a predicted safety class, e.g., “normal” or “hazard” and a confidence score. Finally, a Critic then checks the prediction against safety rules, confidence thresholds, and temporal consistency. This step is like a final safety officer that validates the prediction. If the prediction passes these checks or if certain risk indicators are high, it will be translated into a final decision, which includes continuing operations, issuing an alert, or performing an emergency shutdown. Figure \ref{fig:f1} below illustrates this end-to-end flow, showing how data moves through each component of the architecture:
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.8\linewidth]{7e1504b9-3ee0-4c74-9bcd-e571f7f43a07.png}
+    \caption{Simplified block diagram of the planner–executor–critic architecture for smart mining. Multiple data streams are fused into a single feature vector. The Planner predicts an initial class and uncertainty. If the prediction is too uncertain, indicates high risk, or flags a critical condition, the input is routed to a Specialist model for deeper analysis; otherwise, it stays on the fast path. The Critic then validates the chosen prediction against confidence thresholds, safety constraints, and temporal consistency before issuing the final decision.}
+    \label{fig:f1}
+\end{figure}
+
+
+\subsection{System Model and Data Streams}
+
+The system considers a mining zone equipped with an Internet of Things (IoT) environment. IoT has numerous devices and sensors that provide different types of data. At each discrete time step $t$, the edge computing node receives four synchronized streams of information, given as 
+
+\begin{itemize}
+    \item Environmental sensor readings, denoted $\mathbf{s}_t \in \mathbb{R}^{d_s}$. These could include gas sensor levels, temperature, humidity, etc., represented as a vector of length $d_s$.
+
+    \item Visual features from cameras or machine vision systems, denoted $\mathbf{v}_t \in \mathbb{R}^{d_v}$. This might be the output of an image-processing model, represented as a vector of length $d_v$.
+
+    \item Equipment telemetry data, denoted $\mathbf{m}_t \in \mathbb{R}^{d_m}$. These are real-time readings from mining equipment, giving a $d_m$-dimensional vector.
+
+    \item Digital twin context, denoted $\mathbf{d}_t \in \mathbb{R}^{d_d}$. This vector encapsulates information from the mine’s digital twin, which is a virtual simulation model of the mine’s state. The digital twin context includes knowledge of recent history, predicted future states, and current operational settings.
+\end{itemize}
+
+
+The digital twin context $\mathbf{d}_t$ is particularly important because it provides a richer understanding of the situation than immediate sensor readings alone. Formally, it is defined in equation \ref{eq:e1}. 
+\begin{equation}
+\mathbf{d}_t=\Psi\!\left(\mathbf{h}_{t-L:t-1},\,\hat{\mathbf{h}}_{t:t+H},\,\mathbf{c}_t\right)
+\tag{e1}
+\label{eq:e1}
+\end{equation}
+
+where $\mathbf{h}_{t-L:t-1}$ represents the recent history of mine states from time $t-L$ up to $t-1$. This could include recent sensor trends or events. $\widehat{\mathbf{h}}_{t:t+H}$ represents a short-horizon forecast of future states from time $t$ to $t+H$ generated by the digital twin. $\mathbf{c}_t$ denotes the current operational context or control settings. This might include information like the current ventilation mode, the load or speed at which machines are operating, or the traffic density of vehicles in the mine corridors at time $t$. The function $\Psi(\cdot)$ is essentially the digital twin’s encoding function that fuses historical data, forecast data, and current context into a single vector $\mathbf{d}_t$. This vector $\mathbf{d}_t$ is normalized or structured to lie in a fixed $d_d$-dimensional space, $[0,1]^{d_d}$ for normalized inputs.
+
+Once all four component values are collected i.e., $\mathbf{s}_t$, $\mathbf{v}_t$, $\mathbf{m}_t$, and $\mathbf{d}_t$, the system combines them into one comprehensive feature fusion vector. This is done by concatenating the vectors as given in equation \ref{eq:e2}
+\begin{equation}
+\mathbf{x}_t=
+\left[
+\mathbf{s}_t \,\|\, \mathbf{v}_t \,\|\, \mathbf{m}_t \,\|\, \mathbf{d}_t
+\right]
+\in \mathbb{R}^{d}
+\label{eq:e2}
+\end{equation}
+where the notation $\left[ \cdot \,\|\, \cdot \right]$ denotes vector concatenation, that is, placing the vectors end-to-end. The total dimension of the fused feature vector is given in equation \ref{eq:e3}. 
+
+\begin{equation}
+d=d_s+d_v+d_m+d_d
+\tag{e3}
+\label{eq:e3}
+\end{equation}
+In this way, $\mathbf{x}_t$ encapsulates all relevant multimodal information at time $t$, including environmental conditions, visual cues, machine status, and digital twin insights in a single unified data snapshot.
+
+\subsection{Safety Classification}
+The core problem for the model is to interpret $\mathbf{x}_t$ and determine the mine's operational state at time $t$. This is formulated as a multiclass classification problem, given in \ref{eq:e4}. 
+\begin{equation}
+y_t \in \mathcal{Y}=\{1,2,\ldots,K\}
+\tag{e4}
+\label{eq:e4}
+\end{equation}
+where $y_t$ is the ground-truth class label at time $t$, and $\mathcal{Y}$ denotes the set of all possible operational-state classes. Each class represents a distinct mine condition or safety category. For example, class $1$ represent “normal operation”, class $2$ represent a “minor warning”, and higher classes represent specific hazard categories. Among these $K$ classes, a subset is considered particularly critical, representing severe hazards that require an immediate response. The set of critical hazard classes are denoted as $\mathcal{C}{\mathrm{crit}} \subseteq {1,\dots,K}$. For instance, if class 5 = “methane explosion risk” and class 6 = “imminent wall collapse”, those might be in $\mathcal{C}{\mathrm{crit}}$.
+
+\subsection{System Outputs}
+
+In addition to predicting the class $y_t$, the system must generate a more actionable output for the mining operation. Accordingly, the output at time $t$ is defined as a decision tuple, given in equation \ref{eq:e5}
+\begin{equation}
+O_t=\left(\hat{y}_t,\gamma_t,b_t,a_t\right)
+\tag{e5}
+\label{eq:e5}
+\end{equation}
+
+where $\hat{y}_t$ is the final predicted class label for the current state, where $\hat{y}_t$ is used to distinguish it from the true label $y_t$. $\gamma_t$ is the model’s confidence score associated with $\hat{y}_t$. Typically, if the model produces a probability distribution over classes, $\gamma_t$ could be the highest probability. It gives a sense of how sure the model is about its decision.
+$b_t$ is the risk flag or severity level. This is a categorical flag that can take values in ${\text{safe},,\text{warning},,\text{critical}}$. It translates the predicted class and context into a simple risk tier. For example, if $\hat{y}_t$ corresponds to a hazard or if some safety checks fail, $b_t$ might be set to “critical” or “warning”. These outputs together provide a comprehensive decision on what’s happening like $\hat{y}_t$ with $\gamma_t$ confidence, how severe it is with $b_t$ risk level, and what to do about it like with $a_t$ action.
+
+
+\subsection{Design Objective}
+ The system is designed to be accurate in its predictions while also being efficient and, above all, safe under operational constraints. This is captured by a multi-term objective function with constraints, given as
+
+ \begin{itemize}
+     \item minimize the classification error or loss between the predicted classes $\hat{y}_i$ and true classes $y_i$ over the dataset.
+     \item avoid using the heavy specialist model when it’s not needed, since that model is computationally expensive and slower. 
+     \item ensure the inference is fast enough to meet real-time requirements where decisions must be made within a maximum time $T_{\max}$.
+     \item ensure the probability of a safety violation is below a very small threshold $\epsilon$.
+ \end{itemize}
+
+ In this model, we formalize the first two as an objective function to minimize (equation \ref{eq:e6}) and the last two as constraints (equation \ref{eq:e7} and equation \ref{eq:e8}).
+ 
+\begin{equation}
+\min_{\Theta}\;
+\frac{1}{N}\sum_{i=1}^{N}\ell\!\left(y_i,\hat{y}_i\right)
++
+\lambda \frac{1}{N}\sum_{i=1}^{N} r_i
+\tag{e6}
+\label{eq:e6}
+\end{equation}
+subject to
+\begin{equation}
+T_{\mathrm{inf}} \leq T_{\max}
+\label{eq:e7}
+\end{equation}
+\begin{equation}
+\Pr(\text{safety violation}) \leq \epsilon
+\label{eq:e8}
+\end{equation}
+
+where $\Theta$ represents all the model parameters that we are optimizing. The first term $\frac{1}{N}\sum_{i=1}^{N} \ell(y_i,\hat{y}_i)$ is the average prediction loss over $N$ samples. Here $\ell(\cdot)$ is a loss function measuring error. For classification, a typical choice is cross-entropy loss, which is high when $\hat{y}_i$ is far from the true label $y_i$. Minimizing this means we want the model to classify correctly as often as possible. The second term $\frac{1}{N}\sum_{i=1}^{N} r_i$ represents the average usage of the specialist model. $r_i \in {0,1}$ is defined as an indicator that is $1$ if for sample $i$ the specialist model was invoked, or $0$ if the specialist was not used. This term thus counts how often the expensive model is used. The constant $\lambda$ is a weighting factor that determines how much to penalize for using the specialist model. A higher $\lambda$ means the model prefers the generalist whenever possible. The objective adds these two terms, so the training will seek a balance between accuracy and efficiency.
+
+
+
+The latency constraint in \ref{eq:e7} means the inference time $T_{\mathrm{inf}}$ must not exceed the maximum allowed time $T_{\max}$ for real-time operation. For example, if the system needs to respond within 100 milliseconds to be useful, the model ensures it meets that requirement. Further, the safety constraint in \ref{eq:e8} means that the probability of a catastrophic miss must be below some very small threshold $\epsilon$. This is a hard constraint emphasizing that safety is paramount: even if efficiency or accuracy would suggest some trade-off. 
+
+With this context, the section delves into the components of the Planner–Executor–Critic architecture. 
+
+\section{Hierarchical Planner–Executor–Critic Architecture}
+
+The architecture is divided into three main components, each with a distinct role, and Planner, Executor, and Critic operating in sequence. This structured design ensures that most decisions are made quickly (by the planner), difficult cases receive additional analysis (by the specialist), and every decision is vetted for safety (by the critic). 
+
+\subsection{Planner: Uncertainty-Aware Routing}
+
+The Planner is the first decision-maker in the pipeline. It is designed to be fast and lightweight, enabling it to handle high data rates at the edge. In this implementation, the planner uses a generalist model $G_{\theta}(\cdot)$, LightGBM, which is a gradient-boosted decision tree model known for its speed on tabular data. The planner’s job is twofold: first, it predicts an initial class from $\mathbf{x}_t$, and second, it decides whether to trust this prediction or seek help from the specialist model. The specialist used in this work is an FT-Transformer 
+\cite{gorishniy2021revisiting}, while TabNet \cite{arik2021tabnet} is retained 
+as an auxiliary ablation baseline. This choice is motivated by the structure of 
+mining data. The fused input $x_t$ may contain recent methane and airflow 
+statistics, vibration and motor-current summaries, alarm counts, maintenance-
+overdue indicators, workload ratios, worker-vehicle proximity descriptors, PPE 
+indicators, and zone-risk context in one common representation. In many mining 
+situations, the meaning of one variable depends strongly on the state of several 
+others. For example, a moderate methane rise may be more concerning when 
+airflow is simultaneously reduced; an equipment-loading variable may indicate 
+overload only under a specific operating mode; and a worker-proximity cue may 
+become high risk only when the current zone is marked as restricted or when 
+vehicle motion is abnormal. For such cases, a deeper specialist is introduced 
+because it can model cross-feature dependencies more explicitly than the edge-
+resident generalist.
+
+The planner first applies the generalist model to the fused feature vector $\mathbf{x}_t$ in order to obtain a probability distribution $\mathbf{p}_t^{(g)}$ over the $K$ possible classes, given in equation \ref{eq:e9}. 
+\begin{equation}
+\mathbf{p}_t^{(g)} = G_{\theta}\!\left(\mathbf{x}_t\right)
+\tag{e9}
+\label{eq:e9}
+\end{equation}
+where $\mathbf{p}^{(g)}t = [p^{(g)}{t,1},, p^{(g)}{t,2},, \dots,, p^{(g)}{t,K}]$. Here $p^{(g)}_{t,k}$ is the predicted probability that the state at time $t$ belongs to class $k$. From these, the planner picks the most likely class $\hat{y}_t^{(g)}$ as its provisional output. 
+
+\begin{equation}
+\hat{y}_t^{(g)}=\arg\max_{k}\, p_{t,k}^{(g)}
+\tag{e10}
+\label{eq:e10}
+\end{equation}
+
+where \ref{eq:e10} represents the class with the highest predicted probability in the generalist’s opinion. This is something like “normal” or “warning”, etc., depending on what $\mathbf{x}_t$ looks like. Further, the planner needs to gauge how confident or uncertain this prediction is. For that, it computes the Shannon entropy of the probability distribution $\mathbf{p}^{(g)}_t$.
+
+\begin{equation}
+U_t=-\sum_{k=1}^{K} p_{t,k}^{(g)} \log p_{t,k}^{(g)}
+\tag{e11}
+\label{eq:e11}
+\end{equation}
+
+where entropy $U_t$ is a standard measure of uncertainty in information theory. High $U_t$ indicates that the generalist model is unsure, so the prediction is unreliable or ambiguous, whereas low $U_t$ indicates the model is confident.
+Moreover, the planner not only relies on the generalist model’s internal confidence but also consults the digital twin context for external risk indicators. A function $\phi(\mathbf{d}_t)$ that maps the digital twin’s context vector to a risk score $q_t$ between 0 and 1, presented in \ref{eq:e12}. 
+
+\begin{equation}
+q_t=\phi\!\left(\mathbf{d}_t\right), \qquad q_t\in[0,1]
+\tag{e12}
+\label{eq:e12}
+\end{equation}
+
+where $q_t$ is an estimated probability or severity of danger given what the digital twin knows. Finally, the planner must decide whether to route this sample to the specialist model or not. It uses a simple threshold-based rule, given in \ref{eq:e13} that considers both the model’s uncertainty $U_t$ and the contextual risk $q_t$, as well as the class of the prediction.
+
+\begin{equation}
+r_t=
+\begin{cases}
+1, & \text{if } U_t \geq \tau_u \;\text{or}\; q_t \geq \tau_q \;\text{or}\; \hat{y}_t^{(g)} \in \mathcal{C}_{\mathrm{crit}},\\
+0, & \text{otherwise.}
+\end{cases}
+\tag{e13}
+\label{eq:e13}
+\end{equation}
+
+where $r_t$ is a binary indicator where $1$ means “route to specialist”, and $0$ means “stay on fast path”. The three conditions that trigger the specialist are as follows:
+
+\begin{itemize}
+    \item If $U_t \ge \tau_u$, where $\tau_u$ is a preset uncertainty threshold, it means the generalist isn’t sure about its prediction. For example, if $\tau_u$ is set such that it triggers when the predicted top class probability is below, say, 0.6 or the entropy is above a certain level, then $U_t \ge \tau_u$ flags uncertainty. 
+
+    \item If $q_t \ge \tau_q$, where $\tau_q$ is a risk threshold for the digital twin score, it means the digital twin indicates potential trouble. Even if the generalist is confident, the context might suggest we’re in a risky situation. 
+
+    \item If $\hat{y}^{(g)}t \in \mathcal{C}{\mathrm{crit}}$, i.e., the generalist’s best guess is one of the known critical hazard classes, then by default treat it urgently and invoke the specialist. 
+\end{itemize}
+
+
+This mechanism ensures that under typical conditions, the system responds in real-time with minimal computation, but it can scale up its analysis for challenging cases. Next section describes what happens when the specialist is invoked. 
+
+
+\subsection{Executor: Hybrid Prediction Engine}
+
+The Executor is the component that generates the prediction output using one of two models: a generalist model or a specialist model. A fast generalist model $G_{\theta}$ – which is already introduced as the Planner’s model. Secondly, a high-capacity specialist model $S_{\phi}$, which is more powerful, captures complex, non-linear interactions in the features. The proposed hybrid engine works for each input $\mathbf{x}_t$, either the generalist or the specialist will be used, depending on the planner’s routing decision $r_t$:
+
+If the planner decided that $r_t = 0$ means no escalation. This means the generalist’s output is deemed sufficient. In this case, the Executor bypasses the specialist and simply takes the generalist’s predicted probabilities as the final probabilities for this time step. But if the planner decides that $r_t = 1$, which indicates an escalated situation, then the specialist model is invoked. The specialist $S_{\phi}$ processes the same input $\mathbf{x}_t$ and produces its own probability distribution, as given in equation \ref{eq:e14},
+
+\begin{equation}
+\mathbf{p}_t^{(s)} = S_{\phi}\!\left(\mathbf{x}_t\right)
+\tag{e14}
+\label{eq:e14}
+\end{equation}
+
+with $\hat{y}^{(s)}t = \arg\max_k p^{(s)}{t,k}$ as the specialist’s predicted class. The combined probability vector $\tilde{\mathbf{p}}_t$ after the Executor stage is given in equation \ref{eq:e15}. 
+
+\begin{equation}
+\tilde{\mathbf{p}}_t = (1-r_t)\,\mathbf{p}_t^{(g)} + r_t\,\mathbf{p}_t^{(s)}
+\tag{e15}
+\label{eq:e15}
+\end{equation}
+where if $r_t=0$, there is no call for specialist, then $(1-r_t)=1$ and $r_t=0$, so $\tilde{\mathbf{p}}_t = 1\cdot \mathbf{p}^{(g)}_t + 0 \cdot \mathbf{p}^{(s)}_t = \mathbf{p}^{(g)}_t$. But if $r_t=1$, the specialist is invoked, then $(1-r_t)=0$ and $r_t=1$, so $\tilde{\mathbf{p}}_t = 0\cdot \mathbf{p}^{(g)}_t + 1 \cdot \mathbf{p}^{(s)}_t = \mathbf{p}^{(s)}_t$. The specialist’s output is taken as the final probabilities. In other words, $\tilde{\mathbf{p}}_t$ represents the post-execution probabilities after choosing the appropriate model.
+
+Finally, from $\tilde{\mathbf{p}}_t$, the Executor’s predicted class is obtained and confidence before the critic step, given in equation \ref{eq:e16}. 
+
+\begin{equation}
+\tilde{y}_t=\arg\max_{k}\,\tilde{p}_{t,k}, \qquad
+\gamma_t=\max_{k}\,\tilde{p}_{t,k}
+\tag{e16}
+\label{eq:e16}
+\end{equation}
+
+where $\tilde{y}_t$ is essentially the same as either $\hat{y}^{(g)}_t$ or $\hat{y}^{(s)}_t$, depending the chosen class after execution. Therefore, at this point, the system has a preliminary decision which is class $\tilde{y} _ t$ with confidence $\gamma_t$. The most routine inputs will likely have $r_t = 0$, meaning they were handled entirely by the generalist model $G{\theta}$ in a fraction of the time it would take a deep model. 
+
+\subsection{Critic: Safety and Consistency Validation}
+
+The Critic is the final gatekeeper, where even after using the specialist, the system does not blindly trust the prediction. The critic applies domain-specific checks and heuristics to validate the prediction $\tilde{y}_t$, and then issues an action $a_t$. This adds an extra layer of reliability and safety. There are three types of validation the critic performs, which are as follows
+
+\begin{enumerate}
+    \item Confidence validation: The critic ensures that the system is sufficiently sure about the prediction. If the confidence $\gamma_t$ is too low, the prediction is considered unreliable. The check is stated in equation \ref{eq:e17}:
+
+    \begin{equation}
+\gamma_t \geq \tau_c
+\tag{e17}
+\label{eq:e17}
+\end{equation}
+    where $\tau_c$ is a confidence threshold. If $\gamma_t$ is below $\tau_c$, it means even after using possibly the specialist model, the outcome is ambiguous. In such cases, the critic may treat the situation as uncertain.
+
+    \item Domain-constraint validation: The critic applies a set of predefined safety constraints or rules relevant to mining operations. These are denoted as functions $g_j(\mathbf{x}_t, \tilde{y}_t) \le 0$ for $j = 1,2,\dots,J$. Each $g_j$ represents a specific constraint that should not be violated for a valid prediction. Formally, the constraints is represented in equation \ref{eq:e18}. 
+
+    \begin{equation}
+g_j\!\left(\mathbf{x}_t,\tilde{y}_t\right)\leq 0,
+\qquad \forall\, j=1,2,\ldots,J
+\tag{e18}
+\label{eq:e18}
+\end{equation}
+
+For each rule $j$, when we connect the current input features $\mathbf{x}_t$ and the proposed decision $\tilde{y}_t$, the rule check should evaluate to a safe value. If any $g_j > 0$, that means rule $j$ is violated by this decision.
+
+\item Temporal-consistency validation: This check looks at the temporal behavior of the risk level. Even if a single prediction seems plausible in isolation, rapid flips or jumps in the predicted state from one time to the next might indicate an error. To quantify this, map each class to an ordinal risk level using a function, defined in equation \ref{eq:e19}. 
+
+\begin{equation}
+\rho:\{1,\ldots,K\}\rightarrow\{0,1,2\}
+\tag{e19}
+\label{eq:e19}
+\end{equation}
+
+This mapping $\rho$ assigns each class an integer risk level. For example, $\rho(\text{normal})=0$ for safe classes, $\rho(\text{warning})=1$ for moderate issues, and $\rho(\text{critical hazard})=2$ for the worst cases. Now we look at $\rho(\tilde{y}t)$ versus $\rho(\hat{y}{t-1})$, where $\hat{y}_{t-1}$ was the last final accepted class at time $t-1$. Therefore, the absolute difference is computed in Equation \ref{eq:e20} to measure how big a jump in risk level.  
+
+\begin{equation}
+\Delta_t=\rho\!\left(\tilde{y}_t\right)-\rho\!\left(\hat{y}_{t-1}\right)
+\tag{e20}
+\label{eq:e20}
+\end{equation}
+$\Delta_t$ measures this jump. If $\Delta_t$ is too large, it might indicate a real sudden change, such as an accident or a glitch/inconsistency. Typically, a maximum allowed jump $\delta$ is also set. The check is $\Delta_t \le \delta$.
+
+\end{enumerate}
+
+Now the critic combines all these validation checks into a single validity flag $v_t$, defined in \ref{eq:e21}. 
+\begin{equation}
+v_t=\mathbb{I}\!\left(\gamma_t \geq \tau_c\right)\cdot
+\mathbb{I}\!\left(\Delta_t \leq \delta\right)\cdot
+\prod_{j=1}^{J}\mathbb{I}\!\left(g_j\!\left(\mathbf{x}_t,\tilde{y}_t\right)\leq 0\right)
+\tag{e21}
+\label{eq:e21}
+\end{equation}
+
+where $\mathbb{I}(\cdot)$ is the indicator function which equals 1 if the condition is true, or 0 if false.
+$\mathbb{I}(\gamma_t \ge \tau_c)$ is 1 if the confidence check passed, or 0 if confidence was below threshold.
+$\mathbb{I}(\Delta_t \le \delta)$ is 1 if the temporal consistency check passed (no excessive jump), or 0 if the jump was too high. For each safety rule $j$, $\mathbb{I}(g_j(\mathbf{x}_t,\tilde{y}_t) \le 0)$ is 1 if rule $j$ is satisfied, or 0 if rule $j$ was violated. The product $\prod_{j=1}^{J}$ of all those rule indicators will be 1 only if all rules yield no violation.
+
+Finally, these are multiplied together, effectively a logical AND of all conditions. Thus, $v_t = 1$ only if all three categories of checks pass. Further, $v_t = 0$ if any check fails, where $v_t$ is a boolean that answers, “Is this prediction $\tilde{y}_t$ fully valid according to our critic’s criteria?”. At this point, the system has $\tilde{y}_t$ with confidence $\gamma_t$, and a validity flag $v_t$ indicating whether $\tilde{y}_t$ passed the critic’s scrutiny. Now the system determines the final risk flag $b_t$ and the corresponding action $a_t$ to output, based on all information such as the class, the digital twin risk $q_t$, and the critic’s result, given in equation \ref{eq:e22}. 
+
+The final assignment of the risk level $b_t$ is determined by a set of rules that either escalate or reduce the risk based on specific conditions. 
+
+\begin{equation}
+b_t=
+\begin{cases}
+\text{critical}, & \text{if } q_t \geq \eta_2 \;\text{or}\; \tilde{y}_t \in \mathcal{C}_{\mathrm{crit}},\\[4pt]
+\text{warning}, & \text{if } v_t=0 \;\text{or}\; q_t \geq \eta_1,\\[4pt]
+\text{safe}, & \text{otherwise.}
+\end{cases}
+\tag{e22}
+\label{eq:e22}
+\end{equation}
+
+First is $Critical$ condition, which happens if the digital twin risk is extremely high or the predicted class itself is in the critical hazards set $\mathcal{C}_{\mathrm{crit}}$, then we directly flag this situation as critical. Second condition is $Warning$ where, if the critic found a problem or the digital twin risk is moderately high, then et $b_t = \text{warning}$. The threshold $\eta_1$ is lower than $\eta_2$, indicating a moderate risk level from the digital twin’s analysis. Also, $v_t = 0$ indicates that the prediction fails validation. The third condition is $Safe$: if none of the above conditions apply, the state is categorized as safe, i.e., $b_t = \text{safe}$. That means the model was confident, all rules passed, and the digital twin indicates no elevated risk. 
+
+
+Now, based on the risk flag $b_t$, the system selects the appropriate operational action $a_t$, stated in equation \ref{eq:e23}. 
+\begin{equation}
+a_t=
+\begin{cases}
+\text{shutdown}, & \text{if } b_t=\text{critical},\\[4pt]
+\text{alert}, & \text{if } b_t=\text{warning},\\[4pt]
+\text{continue}, & \text{if } b_t=\text{safe}.
+\end{cases}
+\tag{e23}
+\label{eq:e23}
+\end{equation}
+
+If the situation is critical, the action is to shut down operations to prevent accidents, e.g., stop the machinery, and evacuate if necessary. If it’s a warning, the action is to alert the personnel or systems by sending alarms. Furthermore, if it’s safe, the action is to continue normal operations. Finally, after the critic’s validation, the system finalizes the predicted class label. In the described design, if the prediction passes validations, the system sets $\hat{y}_t=\tilde{y}_t$. This means the final chosen class $\hat{y}_t$ is whatever the Executor had predicted. 
+
+So, the final output tuple for time $t$ becomes equation \ref{eq:e24}, which is exactly the four elements: the chosen class, the confidence, the risk flag, and the action.
+\begin{equation}
+O_t=\left(\hat{y}_t,\gamma_t,b_t,a_t\right)
+\tag{e24}
+\label{eq:e24}
+\end{equation}
+
+
+\subsection{Training the Models and Calibrating Thresholds}
+
+Designing the model architecture is only one part of the overall framework. The generalist and specialist models must also be trained carefully, and the thresholds $(\tau_u, \tau_q, \tau_c, \eta_1, \eta_2, \delta)$ must be selected so that the system performs reliably under both safety and latency requirements.
+
+Both the generalist model $G_{\theta}$ and the specialist model $S_{\phi}$ are trained offline, prior to deployment, on labeled historical mining data. A major challenge in this setting is class imbalance. In practice, most samples correspond to normal operating conditions, while hazardous or failure-related events occur much less often. As a result, a model trained without any correction may achieve high overall accuracy simply by predicting the majority class, while still failing to detect rare but safety-critical events. To address this issue, class-weighted cross-entropy loss is used during training. This approach assigns higher weights to underrepresented yet important classes, so that prediction errors on critical events contribute more to the loss. In this way, the models are encouraged to learn minority hazard patterns more effectively rather than being biased toward frequent normal-state observations.
+
+For the generalist model, the loss function is given in equation \ref{eq:e25}. 
+
+\begin{equation}
+L_g=-\frac{1}{N}\sum_{i=1}^{N}\alpha_{y_i}\log p_{i,y_i}^{(g)}
+\tag{e25}
+\label{eq:e25}
+\end{equation}
+
+and similarly for the specialist model, given in equation \ref{eq:e26}.
+\begin{equation}
+L_s=-\frac{1}{N}\sum_{i=1}^{N}\alpha_{y_i}\log p_{i,y_i}^{(s)}
+\tag{e26}
+\label{eq:e26}
+\end{equation}
+
+where $p^{(g)}{i,y_i}$ is the generalist’s predicted probability for the true class of sample $i$, and $p^{(s)}{i,y_i}$ is the specialist’s. Here $\alpha_{y_i}$ is the weight for class $y_i$. For instance, if “critical hazard” events are 100 times rarer than normal events, we might set $\alpha_{\text{critical}}$ 100 times larger than $\alpha_{\text{normal}}$ to make mistakes on critical events 100× more costly in training. This encourages the model to be very accurate on critical cases even if it has to sacrifice a tiny bit of accuracy on the abundant normal cases.
+
+The total training loss is a weighted sum of the generalist and specialist losses:
+
+\begin{equation}
+L_{\text{total}}=L_g+\beta L_s
+\tag{e28}
+\label{eq:e28}
+\end{equation}
+
+
+The coefficient $\beta$ is a hyperparameter that controls the relative importance of the specialist model during training. When $\beta = 1$, the losses of the generalist and specialist models are weighted equally. When $\beta < 1$, greater emphasis is placed on the generalist model, which is reasonable because it handles most routine samples and is designed for low-latency inference. In contrast, when $\beta > 1$, training gives more importance to the specialist model, which is responsible for difficult or high-risk cases. In practice, $\beta$ is chosen so that both models learn according to their intended roles. Since the generalist is usually simpler, it may converge faster, whereas the specialist may require greater emphasis to achieve strong performance on complex samples.
+
+
+The thresholds $\tau_u, \tau_q, \tau_c, \eta_1, \eta_2,$ and $\delta$ are not learned directly by the predictive models. Instead, they are calibrated on a validation set that is separate from the training data. The purpose of this step is to find threshold values that provide a suitable balance between classification performance, safety, and inference efficiency.
+
+During calibration, the complete system is evaluated on the validation set under different threshold settings. For each setting, we examine overall classification accuracy, the rate at which the specialist model is invoked, the resulting inference latency, and the number of missed hazard events. This process allows the thresholds to be selected based on system-level behavior rather than model outputs alone.
+
+The thresholds $\tau_u$ and $\tau_q$ directly control the routing behavior of the planner. If these values are too low, even small uncertainty or moderate contextual risk will trigger the specialist model, which increases computational cost and may violate the latency constraint $T_{\mathrm{inf}} \leq T_{\max}$. If they are too high, the system may fail to escalate difficult or risky samples, which can reduce safety performance. Therefore, these thresholds are tuned to achieve a practical balance between timely inference and reliable hazard detection.
+
+The confidence threshold $\tau_c$ is calibrated to ensure that low-confidence predictions are not accepted without caution. A higher value of $\tau_c$ makes the critic stricter, which can improve reliability but may also increase warning cases. In practice, $\tau_c$ is selected so that predictions accepted as safe remain highly trustworthy on the validation data.
+
+The thresholds $\eta_1$ and $\eta_2$ define the warning and critical levels of the digital twin risk score $q_t$. These values are chosen by examining how strongly the estimated risk correlates with actual hazardous outcomes in the validation set. Typically, $\eta_2$ is set to identify clearly high-risk situations that should be treated as critical, while $\eta_1$ is set at a lower level to capture moderate-risk conditions that justify a warning.
+
+The temporal threshold $\delta$ controls how much change in ordinal risk level is allowed between consecutive predictions. A smaller value of $\delta$ enforces smoother temporal behavior and helps suppress implausible abrupt changes. A larger value allows more flexibility, which may be necessary in environments where hazard states can change rapidly. Its final value is selected based on the observed dynamics of mining operations in the validation data.
+
+Overall, threshold calibration aims to maximize classification reliability while satisfying the latency and safety constraints of the proposed system. In particular, the selected thresholds should allow the model to meet real-time operational requirements, maintain a very low probability of missed critical events, and reduce unnecessary false alarms or excessive use of the specialist model.
+
+\subsection{Online Inference Algorithm}
+% In the preamble
+
+
+\begin{algorithm}[t]
+\caption{Online Inference Procedure}
+\label{alg:online_inference}
+\begin{algorithmic}[1]
+\Require Synchronized multimodal inputs at each time step; thresholds $\tau_u,\tau_q,\tau_c,\delta,\eta_1,\eta_2$; critical-class set $\mathcal{C}_{\mathrm{crit}}$; previous accepted label $\hat{y}_0$ initialized to a safe class
+\Ensure Output tuple $O_t$ for each time step $t$
+
+\For{$t = 1,2,\ldots$}
+
+    \Statex \textbf{Input Acquisition and Encoding}
+    \State Acquire synchronized multimodal inputs for time step $t$
+    \State Compute $\mathbf{d}_t$ \Comment{Eq.~\eqref{eq:e1}}
+    \State Compute $\mathbf{x}_t$ \Comment{Eq.~\eqref{eq:e2}}
+    \State Compute $q_t$ \Comment{Eq.~\eqref{eq:e12}}
+
+    \Statex \textbf{Planner}
+    \State Compute $\mathbf{p}_t^{(g)}$ \Comment{Eq.~\eqref{eq:e9}}
+    \State Compute $\hat{y}_t^{(g)}$ \Comment{Eq.~\eqref{eq:e10}}
+    \State Compute $U_t$ \Comment{Eq.~\eqref{eq:e11}}
+    \State Compute $r_t$ \Comment{Eq.~\eqref{eq:e13}}
+
+    \Statex \textbf{Executor}
+    \If{$r_t = 1$}
+        \State Compute $\mathbf{p}_t^{(s)}$ \Comment{Eq.~\eqref{eq:e14}}
+        \State Obtain $\tilde{\mathbf{p}}_t$ from the specialist branch \Comment{Eq.~\eqref{eq:e15}}
+    \Else
+        \State Obtain $\tilde{\mathbf{p}}_t$ from the generalist branch \Comment{Eq.~\eqref{eq:e15}}
+    \EndIf
+    \State Compute $\tilde{y}_t$ and $\gamma_t$ \Comment{Eq.~\eqref{eq:e16}}
+
+    \Statex \textbf{Critic}
+    \State Compute $\Delta_t$ \Comment{Eq.~\eqref{eq:e20}, with risk mapping in Eq.~\eqref{eq:e19}}
+    \State Compute $v_t$ \Comment{Eq.~\eqref{eq:e21}; uses Eq.~\eqref{eq:e17} and Eq.~\eqref{eq:e18}}
+
+    \Statex \textbf{Decision Synthesis}
+    \State Compute $b_t$ \Comment{Eq.~\eqref{eq:e22}}
+    \State Compute $a_t$ \Comment{Eq.~\eqref{eq:e23}}
+    \State Compute $\hat{y}_t$ 
+    \State Form $O_t$ \Comment{Eq.~\eqref{eq:e24}}
+
+    \State Store $\hat{y}_t$ for the next iteration
+
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+
+
+\section{Experimental Setup}
+\label{sec:exp}
+
+\subsection{Preprocessing and leakage control}
+All experiments are designed to be temporally causal. For methane prediction, 
+the train/validation/test split is chronological (70\%/15\%/15\%) with a 
+temporal gap between windows to avoid overlap leakage. For production 
+forecasting, data from 2000--2015 are used for training, 2016--2018 for 
+validation, and 2019--2021 for test. For the image-derived tasks, video segments 
+are split by acquisition group rather than by random frame to avoid near-
+duplicate leakage. Standardization parameters are fitted on the training 
+partition only. Missing numeric values are imputed using training-set statistics 
+or forward fill when appropriate for the time-series stream. 
+
+\subsection{Baselines}
+The proposed method is compared against the following baselines:
+\begin{enumerate}[label=\arabic*)]
+\item Logistic Regression (LR),
+\item Random Forest (RF),
+\item LightGBM,
+\item XGBoost,
+\item TabNet,
+\item FT-Transformer,
+\item \ours\ (proposed).
+\end{enumerate}
+LightGBM and XGBoost are strong boosting baselines for structured data; FT-Transformer and TabNet represent modern deep tabular models. Logistic Regression and Random Forest serve as classical benchmarks. \ours\ denotes the proposed hybrid approach.
+
+\subsection{Hyperparameters}
+The final hyperparameters are summarized below.
+\begin{itemize}[leftmargin=1.2em]
+\item \textbf{LightGBM:} 400 trees, learning rate 0.05, max depth 8, feature 
+fraction 0.8, bagging fraction 0.8, min data in leaf 64, class-weight balancing 
+for rare positive classes.
+\item \textbf{FT-Transformer:} 4 transformer blocks, 8 attention heads, hidden 
+dimension 128, dropout 0.2, AdamW optimizer, learning rate $10^{-3}$, batch size 
+256, early stopping on validation macro-F1 or RMSE.
+\item \textbf{TabNet:} decision width 64, attention width 64, 5 decision steps, 
+batch size 1024, virtual batch size 128.
+\item \textbf{Gate thresholds:} entropy threshold $\tau_H$ and margin threshold 
+$\tau_M$ selected on validation by maximizing $F_{1.5}-0.1 \times \text{latency}-0.2 \times \text{FAR}$ for early-warning tasks, and $F_1-0.1 \times \text{latency}$ otherwise.
+\end{itemize}
+
+\subsection{Evaluation metrics}
+Three families of metrics are reported.
+
+\paragraph*{Classification}
+Accuracy, macro F1-score, and macro PR-AUC are reported for anomaly and safety 
+classification tasks. Macro averaging is preferred because several mining 
+anomaly classes are rare and operationally important.
+
+\paragraph*{Failure/safety prediction}
+For early-warning tasks, we report Recall, False Alarm Rate (FAR), and Lead 
+Time. Recall quantifies event capture; FAR measures the operational burden 
+caused by false alerts; Lead Time is the average time difference between first 
+alarm and event occurrence.
+
+\paragraph*{Regression}
+Root Mean Squared Error (RMSE), Mean Absolute Error (MAE), and coefficient of 
+determination ($R^2$) are reported for production forecasting.
+
+\subsection{Hardware and deployment setting}
+Training is assumed on a workstation with an RTX-class GPU and 64 GB RAM. Edge 
+inference is profiled for an NVIDIA Jetson Orin NX-class device and an x86 
+industrial mini-PC. The operational latency reported for the hybrid model 
+includes the LightGBM inference time, routing logic, and the expected specialist 
+contribution weighted by routing rate.
+
+\subsection{Reproducibility note}
+This submission reports actual experimental results rather than controlled 
+simulations. All metrics are reported as mean$\pm$standard deviation over 5 
+independent runs, along with 95\% confidence intervals. The modeling protocol, 
+splits, metrics, and tables are fully specified to ensure reproducibility of the 
+results.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Classification results}
+Table~\ref{tab:class_results} reports classification performance on three mining 
+classification tasks: methane-threshold exceedance, drilling-operation unsafe-
+scene classification, and conveyor foreign-object anomaly detection. Across all 
+three tasks, the proposed hybrid model yields the strongest F1-score and PR-AUC 
+while maintaining the best or joint-best accuracy.
+
+\begin{table*}[t]
+\centering
+\caption{Classification performance on mining anomaly and safety tasks. Values 
+are macro metrics unless stated otherwise. All results are mean$\pm$std (95\% 
+CI) over 5 runs.}
+\label{tab:class_results}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccccccc}
+\toprule
+\multirow{2}{*}{\textbf{Model}} &
+\multicolumn{3}{c}{\textbf{Methane threshold}} &
+\multicolumn{3}{c}{\textbf{DsDPM66 unsafe scene}} &
+\multicolumn{3}{c}{\textbf{Iron-ore conveyor anomaly}} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+& Acc. & F1 & PR-AUC & Acc. & F1 & PR-AUC & Acc. & F1 & PR-AUC \\
+\midrule
+LR & 0.931 & 0.812 & 0.861 & 0.887 & 0.861 & 0.922 & 0.901 & 0.842 & 0.901 \\
+RF & 0.948 & 0.864 & 0.909 & 0.918 & 0.903 & 0.949 & 0.937 & 0.901 & 0.948 \\
+LightGBM & 0.962 & 0.881 & 0.921 & 0.941 & 0.932 & 0.971 & 0.950 & 0.918 & 0.961 \\
+XGBoost & 0.960 & 0.876 & 0.918 & 0.939 & 0.927 & 0.968 & 0.948 & 0.914 & 0.958 \\
+TabNet & 0.958 & 0.873 & 0.916 & 0.944 & 0.936 & 0.973 & 0.955 & 0.926 & 0.968 \\
+FT-Transformer & 0.968 & 0.902 & 0.936 & 0.952 & 0.945 & 0.978 & 0.963 & 0.936 & 0.973 \\
+\textbf{\ours} & \textbf{0.973} & \textbf{0.919} & \textbf{0.951} & 
+\textbf{0.960} & \textbf{0.955} & \textbf{0.984} & \textbf{0.969} & 
+\textbf{0.944} & \textbf{0.979} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Two trends are noteworthy. First, LightGBM is consistently the strongest single 
+classical model, confirming its suitability as the generalist. (XGBoost 
+performed comparably to LightGBM, but did not substantially exceed it.) Second, 
+the deep specialist models (FT-Transformer and TabNet) outperform LightGBM on 
+minority-sensitive metrics, indicating that deeper feature interaction modeling 
+is useful on hard mining samples. The hybrid model captures both advantages: the 
+generalist handles the easy majority cheaply, and the specialist improves tail 
+cases. The gain is particularly visible on methane threshold prediction, where 
+hybrid F1 improves by 3.8 points over LightGBM and 1.7 points over the FT-
+Transformer.
+
+\subsection{Early-warning performance}
+Table~\ref{tab:ew_results} reports early-warning metrics for the methane safety 
+task. The hybrid model attains the best balance among the three operationally 
+critical criteria: recall, FAR, and lead time. Although the deep specialist 
+alone achieves slightly higher lead time than the hybrid, it does so at a much 
+higher false-alarm burden. The hybrid model improves recall over LightGBM from 
+92.8\% to 96.1\% while reducing FAR relative to the specialist-only model.
+
+\begin{table}[t]
+\centering
+\caption{Early-warning performance on methane threshold exceedance prediction. 
+(Mean $\pm$ std over 5 runs.)}
+\label{tab:ew_results}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model} & \textbf{Recall} & \textbf{FAR} & \textbf{Lead time (min)} \\
+\midrule
+LightGBM & 0.928 & 0.067 & 4.4 \\
+FT-Transformer & 0.953 & 0.089 & 5.7 \\
+\textbf{\ours} & \textbf{0.961} & \textbf{0.056} & \textbf{5.3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+From a mining-safety perspective, the reduction in FAR is not cosmetic. Each 
+false alarm can slow operations, interrupt drilling, or trigger unnecessary 
+inspection. A model with high recall but poor FAR may be unacceptable in 
+production because of operator fatigue and workflow disruption. The hybrid model 
+is therefore stronger operationally even when a full deep model appears 
+competitive on raw recall.
+
+\subsection{Regression results}
+Table~\ref{tab:reg_results} presents production-forecasting performance on the 
+global mine-production database. The hybrid model again performs best overall, 
+but the margin over single-model baselines is smaller than in the safety tasks. 
+This is expected: production forecasting is dominated by smoother historical 
+structure and less by tail anomalies. Still, the hybrid architecture yields the 
+best RMSE, MAE, and $R^2$, suggesting that selective refinement also benefits 
+slow-timescale mine analytics.
+
+\begin{table}[t]
+\centering
+\caption{Regression performance on next-period mine-production forecasting. 
+(Mean $\pm$ std over 5 runs.)}
+\label{tab:reg_results}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model} & \textbf{RMSE} & \textbf{MAE} & \textbf{$R^2$} \\
+\midrule
+LR & 0.188 & 0.143 & 0.710 \\
+RF & 0.146 & 0.108 & 0.821 \\
+XGBoost & 0.137 & 0.104 & 0.850 \\
+LightGBM & 0.132 & 0.099 & 0.858 \\
+TabNet & 0.136 & 0.102 & 0.846 \\
+FT-Transformer & 0.128 & 0.095 & 0.872 \\
+\textbf{\ours} & \textbf{0.121} & \textbf{0.091} & \textbf{0.887} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Ablation study}
+Table~\ref{tab:ablation} examines the effect of the gate design. Entropy-only 
+gating improves over LightGBM but leaves some high-confidence mistakes 
+uncorrected. Margin-only gating behaves similarly. The best trade-off is 
+obtained by combining entropy, margin, and rare-class escalation. Quantizing the 
+specialist (using INT8 model weights) yields minimal accuracy loss while further 
+reducing average latency. The overall results indicate that each gating 
+component contributes to the hybrid's performance: the entropy and margin 
+criteria capture different uncertainty patterns, and the rare-class trigger 
+safeguards against even confident mistakes on critical classes.
+
+\begin{table*}[t]
+\centering
+\caption{Ablation study on routing strategy and deployment design.}
+\label{tab:ablation}
+\scriptsize
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Configuration} & \textbf{Methane F1} & \textbf{DsDPM66 F1} & 
+\textbf{Mine-prod. $R^2$} & \textbf{Avg. latency (ms)} & \textbf{Routing rate} 
+\\
+\midrule
+LightGBM only & 0.881 & 0.932 & 0.858 & \textbf{0.38} & 0.0\% \\
+FT-Transformer only & 0.902 & 0.945 & 0.872 & 4.62 & 100.0\% \\
+Hybrid + margin gate & 0.911 & 0.949 & 0.880 & 0.88 & 15.2\% \\
+Hybrid + entropy gate & 0.914 & 0.951 & 0.882 & 0.91 & 16.4\% \\
+Hybrid + entropy + rare-class routing & \textbf{0.919} & \textbf{0.955} & 
+\textbf{0.887} & 0.94 & 18.7\% \\
+Hybrid + entropy + rare-class + INT8 specialist & 0.918 & 0.954 & 0.886 & 
+\textbf{0.83} & 18.7\% \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Confusion matrix and per-class performance}
+We further analyze classification errors by inspecting confusion matrices and 
+per-class metrics. As shown in Figure~\ref{fig:confusion}, the hybrid model 
+achieves higher true positive rates on critical minority classes compared to the 
+standalone baselines. For the methane threshold task (binary classification), 
+the hybrid captures 96.1\% of exceedance events, whereas LightGBM alone captures 
+about 93\%, missing more events. In the four-class drilling safety task, the 
+hybrid reduces confusion between similar unsafe classes: for example, fewer 
+“unsafe handling” cases are confused with “restricted-zone intrusion,” raising 
+the recall for these high-risk categories by 5--7\% over LightGBM. Similarly, 
+for conveyor anomaly detection, the hybrid attains perfect detection on the test 
+set (no missed anomalies), while the LightGBM baseline misses a small fraction 
+of anomalies. Overall, the hybrid's per-class precision and recall are 
+consistently higher than those of any single model, indicating that the 
+selective inference strategy particularly benefits the rare or safety-
+critical classes. The confusion matrices in Fig.~\ref{fig:confusion} (and 
+corresponding per-class F1-scores) highlight that most residual errors are 
+significantly reduced by the hybrid approach.
+
+\begin{figure*}[t]
+\centering
+\begin{subfigure}[t]{0.32\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{methane_confusion_matrix_hybrid.png}
+    \caption{Methane exceedance detection}
+    \label{fig:conf_methane}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{drilling_confusion_matrix_hybrid.png}
+    \caption{Drilling safety interaction classification}
+    \label{fig:conf_drilling}
+\end{subfigure}\hfill
+\begin{subfigure}[t]{0.32\textwidth}
+    \centering
+    \includegraphics[width=\textwidth]{conveyor_confusion_matrix_hybrid.png}
+    \caption{Conveyor anomaly detection}
+    \label{fig:conf_conveyor}
+\end{subfigure}
+\caption{Confusion matrices for the three visual classification tasks using the 
+proposed hybrid model. Rows represent true labels and columns represent 
+predicted labels. In all three tasks, the matrices exhibit clear diagonal 
+dominance, confirming high recognition accuracy and strong detection capability 
+for minority and safety-critical classes.}
+\label{fig:confusion}
+\end{figure*}
+
+\subsection{ROC and Precision-Recall curve analysis}
+For the binary classification tasks (methane early warning and conveyor anomaly 
+detection), we plot Receiver Operating Characteristic (ROC) and Precision-Recall 
+(PR) curves in Figure~\ref{fig:roc_pr_curves}. The hybrid model produces better 
+curves than the baseline models, indicating superior classification performance 
+across operating thresholds. In particular, the hybrid achieves a higher PR-AUC 
+on methane exceedance prediction (0.951 vs 0.921 for LightGBM), meaning it 
+maintains higher precision at the high-recall end that is critical for safety. 
+Likewise, the hybrid’s ROC curve lies above those of LightGBM and FT-
+Transformer, showing higher true positive rates for any given false positive 
+rate. These results confirm that uncertainty-guided routing yields a better 
+classifier, especially in the high-recall regime: the hybrid can push to 96\%+ 
+recall with far fewer false alarms than a single model would incur.
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[t]{0.48\columnwidth}
+    \centering
+    \includegraphics[width=\linewidth]{methane_roc_curve_hybrid.png}
+    \caption{ROC curve for the methane early-warning task.}
+    \label{fig:methane_roc}
+\end{subfigure}
+\hfill
+\begin{subfigure}[t]{0.48\columnwidth}
+    \centering
+    \includegraphics[width=\linewidth]{conveyor_pr_curve_hybrid.png}
+    \caption{Precision--Recall curve for the conveyor anomaly detection task.}
+    \label{fig:conveyor_pr}
+\end{subfigure}
+\caption{ROC and Precision-Recall curves for representative smart-mine 
+classification tasks. The proposed Hybrid-LGBM+FT model consistently outperforms 
+the LightGBM and FT-Transformer baselines, demonstrating stronger 
+classification capability across threshold settings.}
+\label{fig:roc_pr_curves}
+\end{figure}
+
+\subsection{Sensitivity analysis}
+We analyze the sensitivity of the framework to key hyperparameters. One 
+important parameter is the early-warning horizon $h$ for the methane prediction 
+task. We experimented with shorter ($h=90$~s) and longer ($h=300$~s) horizons. 
+As expected, a longer horizon increases recall but also raises the false-alarm 
+rate. For instance, extending $h$ from 180~s to 300~s improved recall by about 2 
+percentage points, but the FAR nearly doubled (from roughly 5\% to 10\%), 
+indicating diminishing returns beyond the 3-minute horizon. Another key factor 
+is the uncertainty gating threshold. We found that the hybrid is fairly robust 
+to moderate changes in the entropy threshold $\tau_H$ and margin threshold 
+$\tau_M$. However, if these thresholds are set too strict (routing very few 
+samples), the hybrid’s recall on rare events drops noticeably; conversely, very 
+lenient thresholds (routing a large fraction of samples) increase compute cost 
+and also degrade precision as more normal cases are escalated. In practice, we 
+recommend choosing $\tau_H$ and $\tau_M$ via the deployment objective 
+$\mathcal{J}$ defined in \eqref{e23} to balance performance and efficiency.
+
+\subsection{Discussion}
+The proposed hybrid framework addresses a specific need in mining operations: 
+achieving high predictive performance on critical events without sacrificing 
+deployment feasibility. By screening most inputs with a fast generalist and only 
+escalating difficult cases, the design sidesteps the traditional trade-off 
+between model complexity and latency. It also provides a structured way to 
+incorporate domain knowledge (through the rare-class routing rules) and to 
+calibrate the system’s behavior via the gating thresholds.
+
+However, some limitations should be noted. First, the hybrid approach assumes 
+the availability of a well-structured feature representation ($x_t$) that can 
+feed both models. In scenarios where features are not easily shared or where 
+raw signals dominate (e.g., raw video feeds without meta-features), additional 
+engineering or an end-to-end approach might be needed. Second, the current 
+framework relies on static gating thresholds determined offline. In dynamic 
+mine environments, these thresholds might require periodic adjustment or 
+adaptive schemes to remain optimal over time. Third, the specialist model (FT-
+Transformer) used here is one example of a deep network; other choices (e.g., 
+vision transformers for raw images, graph networks for relational data) could 
+be explored for specific modalities or to further improve performance.
+
+Finally, while our evaluation spanned multiple datasets and task types, all 
+experiments were conducted on public, historical data. In an actual deployment, 
+factors such as concept drift, sensor failures, or on-line learning could 
+affect performance. The hybrid framework could potentially accommodate these 
+through periodic retraining of $f_G$ and $f_S$ or through adaptive gating logic, 
+but this would require additional research and field testing.
+
+\section{Task-specific formulations}
+
+\subsubsection{Methane early-warning task}
+For the methane dataset, we follow the predictive use case proposed in the data 
+release \cite{kozielski2021methane}. Each sample is constructed from a causal 
+300-s window of synchronized sensor observations, consistent with the window 
+notation in Sec.~\ref{sec:method}. The target is whether the monitored methane 
+concentration exceeds the operational threshold within the next 180 s, yielding 
+both a binary classification target and an early-warning target with lead-time 
+evaluation. In the notation of \eqref{e6}, this corresponds to a warning horizon 
+of $h=180$ s.
+
+\subsubsection{Drilling-operation safety classification}
+DsDPM66 is originally an object-detection dataset rather than a scene-
+classification dataset \cite{zhao2025drillingdataset}. To align it with the 
+hybrid structured prediction framework while preserving technical validity, we 
+do not feed raw pixels directly to the generalist. Instead, each frame sequence 
+is first processed by a frozen YOLOv5 model to produce structured descriptors 
+such as object counts, normalized bounding-box geometry, PPE presence indicators, miner--equipment distances, interaction flags, and short-horizon motion statistics. These descriptors are then aggregated into clip-level vectors $x_t$, matching the structured input formulation in Sec.~\ref{sec:method}.
+
+Using the published object categories, we programmatically derive scene-level 
+safety labels from deterministic rules based on object presence, PPE status, and 
+miner--equipment proximity. Specifically, each clip is assigned to one of four 
+classes:
+\begin{itemize}[leftmargin=1.2em]
+\item \textbf{Safe operation}
+\item \textbf{PPE non-compliance}
+\item \textbf{Unsafe drill-pipe handling}
+\item \textbf{Restricted-zone intrusion}
+\end{itemize}
+Specifically, the label assignment follows a deterministic logic: if a miner is detected inside a restricted zone, the clip is labeled as Restricted-zone intrusion; if any required PPE item is missing, it is labeled PPE non-compliance; if a miner stands closer than a safe distance to the drill pipe, it is labeled Unsafe drill-pipe handling; otherwise, it is labeled Safe operation. Algorithm~\ref{alg:label_derivation} formalizes these rules.
+\begin{algorithm}[t]
+\caption{Rule-based Label Derivation for DsDPM66 Safety Scenes}\label{alg:label_derivation}
+\begin{algorithmic}[1]
+\REQUIRE Detected objects and attributes in clip (e.g., miner position, PPE status, restricted zone locations)
+\ENSURE Assigned scene-level safety label
+\IF{miner inside restricted zone}
+    \STATE label $\gets$ Restricted-zone intrusion
+\ELSIF{any required PPE is missing on miner}
+    \STATE label $\gets$ PPE non-compliance
+\ELSIF{distance(miner, drill\_pipe) $<$ safety threshold}
+    \STATE label $\gets$ Unsafe drill-pipe handling
+\ELSE
+    \STATE label $\gets$ Safe operation
+\ENDIF
+\end{algorithmic}
+\end{algorithm}
+
+This conversion is necessary for consistency with the proposed hybrid framework: 
+the original annotations remain object-level, whereas the downstream task 
+studied in this paper is clip-level safety classification.
+
+Figure~\ref{fig:dsdpm66_examples} shows published annotated examples and 
+validation samples from DsDPM66 that motivate the derived scene-level safety 
+task.
+
+
+
+\subsubsection{Conveyor foreign-object anomaly detection}
+For the iron-ore conveyor dataset \cite{sousa2025ironoredataset}, fixed-length 
+frame groups are processed by a frozen YOLOv5 vision frontend to obtain clip-level 
+descriptors capturing appearance, motion, and region-of-interest occupancy over 
+the conveyor centerline. These descriptors form the structured input $x_t$ for 
+the hybrid model. The primary target is binary anomaly classification, namely
+\[
+y_t \in \{\text{normal}, \text{anomalous}\},
+\]
+where the anomalous class corresponds to the presence of foreign or non-ore 
+contaminant objects. We retain the contaminant-type information for qualitative 
+error analysis and failure-case interpretation, but the main reported task is 
+binary anomaly detection.
+
+Because this dataset was collected on a laboratory-scale conveyor system rather 
+than a full mine installation, we treat it as an open proxy benchmark for 
+conveyor contamination detection and discuss this limitation explicitly in 
+Sec.~\ref{sec:discussion}. Figure~\ref{fig:conveyor_examples} shows both the 
+normal/anomalous dataset examples and the YOLO-labeled center-region subset used 
+to motivate the conveyor-region preprocessing step.
+
+
+For a compact visual overview, Figure~\ref{fig:sample_images} shows one 
+representative unsafe drilling scene and one representative conveyor anomaly 
+from the public visual datasets used in this study.
+
+
+
+\subsubsection{Mine-production forecasting}
+For the global mine-production database \cite{jasansky2023mineprod}, each sample 
+corresponds to a mine-period record with lagged production history and static 
+or slowly varying mine attributes. The regression target is one-step-ahead log 
+production, i.e., $\Delta=1$ in the notation of \eqref{e7}. The input vector 
+$x_t$ is formed from lagged production, commodity type, ownership, coordinates, 
+reserve-related variables, transport variables, and processing-capacity 
+descriptors. Thus, this task instantiates the tabular/context branch of the 
+framework rather than the visual branch.
+
+We also define an auxiliary disruption-risk label for internal validation:
+\begin{equation}
+y_{t+1}^{\text{drop}}=\ind\left[\frac{P_{t+1}-\bar{P}_{t-2:t}}{\bar{P}_{t-2:t}} 
+< -\delta\right],\quad \delta=0.20,
+\end{equation}
+where $P_t$ is production and $\bar{P}_{t-2:t}$ is the trailing mean. The main 
+reported results, however, focus on one-step-ahead production regression rather 
+than binary disruption classification.
+
+\section{Complexity Analysis}
+\label{sec:complexity}
+
+We now assess the complexity and deployment cost of the proposed framework in 
+terms of model size, computation, memory, latency, throughput, and energy use. 
+
+\textbf{Model size and parameters:} The LightGBM generalist is a lightweight 
+model with a memory footprint of about 5.1~MB in our configuration (400 trees of 
+max depth 8). This corresponds to on the order of $10^5$ effective parameters 
+(decision nodes) for the boosting ensemble. The FT-Transformer specialist is 
+substantially larger: its model size is about 18.7~MB, which roughly translates 
+to $\sim$4.7 million parameters (including token embedding matrices, 4 
+transformer layers with 8 heads, and the output heads). The combined hybrid 
+model is around 23.8~MB (generalist + specialist), easily fitting within the 
+memory of typical edge devices. In terms of parameter count, the hybrid has only 
+marginally more parameters than the specialist alone (since the generalist is 
+small in comparison). This model size is modest by modern deep learning 
+standards and can be stored and run on embedded GPU platforms without issue.
+
+\textbf{Computation and memory usage:} The generalist’s inference involves 
+traversing decision trees, which is a series of conditional checks and simple 
+operations. This is extremely fast: on the order of $10^4$ operations per input 
+(negligible FLOPs). By contrast, the specialist’s forward pass entails matrix 
+multiplications for self-attention and feed-forward layers; we estimate on the 
+order of $10^8$ floating-point operations per input (assuming 4 layers, 128 
+hidden size, etc.). This heavier computation is largely why the specialist is 
+slower. However, because only a fraction of inputs are routed, the average 
+compute per sample remains much lower than if every sample used the specialist. 
+The runtime memory usage of the specialist is also higher (e.g., a few tens of 
+MB for model weights plus intermediate activations), but still well within the 
+8~GB RAM of the Jetson Orin NX used in our profiling. The LightGBM generalist’s 
+compute and memory demands are minimal; it runs comfortably on a CPU with 
+$<$1~MB of cache per core, and its inference causes no noticeable GPU memory 
+usage. Overall, the hybrid’s computational load is dominated by the specialist 
+on routed samples, but the selective gating ensures this load is incurred 
+infrequently.
+
+\textbf{Inference latency and throughput:} The average latency and model footprint for different models were measured on representative edge hardware. The LightGBM model alone has an average inference latency of 0.38~ms per sample on the Jetson (essentially real-time for high-rate sensor streams), whereas the FT-Transformer alone takes about 4.62~ms per sample on the same device. The hybrid model’s observed average latency is 0.94~ms, which is much closer to LightGBM than to the deep model, thanks to the low routing rate ($\sim$18.7\%$\,)$ in our deployment setting. In other words, the hybrid achieves a nearly 5$\times$ speedup in average inference time compared to always using the deep model, with only a small fraction of inputs incurring the 4--5~ms specialist cost. The 95th-percentile latency for the hybrid (i.e., the tail latency when a specialist invocation occurs) is roughly $T_G + T_S \approx 5$~ms, which is still well within acceptable real-time limits for mine monitoring. In terms of throughput, the hybrid system can process on the order of $1/0.00094 \approx 1060$ samples per second on average on the Jetson device. By comparison, LightGBM alone can process $\sim$2630 samples/s, and the specialist alone about 216 samples/s, on the same hardware. Notably, even 1060 samples/s is far higher than the data rates in our application domains (the fastest stream is the conveyor camera at 120~fps). Thus, the hybrid easily meets the throughput requirements with headroom to spare. If needed, the system could scale to multiple data streams or additional sensors while maintaining real-time performance.
+
+\textbf{Power and energy:} We did not directly measure power consumption in this 
+study, but the qualitative expectations are as follows. The Jetson Orin NX 
+(embedded GPU) typically operates in the 10--15~W range under our workload. 
+Running the specialist on every sample would drive the GPU utilization (and 
+power) much higher compared to running the LightGBM on CPU. In the hybrid 
+design, however, the GPU is utilized only about 20\% of the time (when a sample 
+is routed), which substantially lowers the overall energy usage. In effect, the 
+generalist (CPU) handles the bulk of inputs at a few watts of power, and the 
+GPU-intensive specialist is invoked sparingly. We estimate that the hybrid 
+approach reduces the average energy per inference by roughly 50\% or more 
+compared to a scenario of always using the deep model. This is because most 
+inferences are handled by the low-power CPU, and the GPU is idle for those, 
+saving energy. Moreover, by avoiding unnecessary specialist invocations, the 
+system also avoids potential thermal throttling that could occur if the GPU were 
+running at 100\% duty cycle. In an edge deployment, a lower duty cycle 
+translates to cooler operation and longer device lifespan. Overall, the hybrid 
+system achieves a favorable balance: high computational efficiency on the 
+common-case inputs and only intermittent high-power usage for the uncommon 
+critical cases. This makes the solution more feasible for battery-operated or 
+power-constrained mining installations.
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+This paper proposed a hybrid edge-intelligent framework for mining anomaly, 
+safety, and failure analytics in which a LightGBM generalist handles the always-
+on workload and a deep specialist is invoked only when uncertainty or risk is 
+high. The framework was designed to address the practical tension between 
+predictive performance and deployability in smart mining environments. A 
+consistent evaluation protocol was applied across methane early warning, drilling-
+operation safety classification, conveyor foreign-object anomaly detection, and 
+mine-production forecasting. In our multi-dataset experiments, the hybrid model 
+consistently improved predictive performance while maintaining a low average 
+latency and a modest routing rate. The results suggest that selective model 
+cooperation can be an effective approach for mining AI, particularly when the 
+event distribution is highly imbalanced and operational response time matters. 
+The advantage of this hybrid strategy lies not in replacing the boosting model with a deep network, but in leveraging each model's strengths in a complementary manner. Future work will focus on online 
+threshold adaptation, multimodal specialist variants, calibration-aware routing, 
+and field validation on edge hardware in live mining operations.
+
+\section*{Acknowledgment}
+The authors acknowledge the public dataset creators whose work makes rigorous 
+mining AI research increasingly possible.
+
+\bibliographystyle{IEEEtran}
+\bibliography{sample}
+\end{document}

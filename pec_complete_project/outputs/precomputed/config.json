@@ -1,0 +1,34 @@
+[
+  {
+    "Parameter": "random_seed",
+    "Value": 42
+  },
+  {
+    "Parameter": "planner_training_rows",
+    "Value": 60295
+  },
+  {
+    "Parameter": "planner_training_positives",
+    "Value": 118
+  },
+  {
+    "Parameter": "specialist_training_rows",
+    "Value": 3118
+  },
+  {
+    "Parameter": "specialist_training_positives",
+    "Value": 118
+  },
+  {
+    "Parameter": "specialist_epochs",
+    "Value": 6
+  },
+  {
+    "Parameter": "specialist_samples_per_epoch",
+    "Value": 2048
+  },
+  {
+    "Parameter": "feature_columns",
+    "Value": "lat, lon, lat2, lon2, lat_lon, sin_lat, cos_lat, sin_lon, cos_lon"
+  }
+]

@@ -1,0 +1,7 @@
+experiment_name: production_pec
+dataset:
+  name: production
+  raw_root: data/raw/production
+note: |
+  Replace the raw_root path and implement the dataset adapter in src/data/production_placeholder.py
+  once the tabular production files are available.

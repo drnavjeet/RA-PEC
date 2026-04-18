@@ -1,0 +1,46 @@
+experiment_name: india_pilot_pec
+seed: 42
+
+dataset:
+  name: india_pilot
+  raw_csv: data/raw/gridded_ind_emissions.csv
+  target: hotspot
+  split:
+    train: 0.70
+    val: 0.15
+    test: 0.15
+
+planner:
+  model: lightgbm
+  params:
+    n_estimators: 100
+    learning_rate: 0.08
+    max_depth: 5
+    num_leaves: 15
+    subsample: 0.9
+    colsample_bytree: 0.9
+    min_child_samples: 16
+    random_state: 42
+
+specialist:
+  model: ft_transformer
+  params:
+    d_token: 16
+    n_heads: 2
+    n_layers: 2
+    dropout: 0.1
+    batch_size: 256
+    lr: 0.001
+    weight_decay: 0.0001
+    epochs: 10
+
+routing:
+  route_budget_grid: [0.05, 0.10, 0.15, 0.20, 0.25]
+
+critic:
+  th_main_grid: [0.35, 0.40, 0.45, 0.50, 0.55]
+  th_relaxed_grid: [0.10, 0.15, 0.20, 0.25]
+  risk_th_grid: [0.005, 0.010, 0.020, 0.030]
+
+output:
+  root: outputs/india_pilot

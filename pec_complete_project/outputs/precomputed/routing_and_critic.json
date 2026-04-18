@@ -1,0 +1,54 @@
+[
+  {
+    "Field": "Selected configuration",
+    "Value": "PEC without Critic"
+  },
+  {
+    "Field": "Validation-selected route budget",
+    "Value": 0.05
+  },
+  {
+    "Field": "Observed test routing rate",
+    "Value": 1
+  },
+  {
+    "Field": "Planner uncertainty threshold",
+    "Value": 0
+  },
+  {
+    "Field": "Main decision threshold",
+    "Value": 0.005
+  },
+  {
+    "Field": "Relaxed decision threshold",
+    "Value": null
+  },
+  {
+    "Field": "Risk threshold",
+    "Value": null
+  },
+  {
+    "Field": "Critic overrides total",
+    "Value": 0
+  },
+  {
+    "Field": "Critic positive overrides",
+    "Value": 0
+  },
+  {
+    "Field": "Critic negative overrides",
+    "Value": 0
+  },
+  {
+    "Field": "Planner latency ms/sample",
+    "Value": 0.00047011792044039
+  },
+  {
+    "Field": "Specialist latency ms/sample",
+    "Value": 0.01882301124784069
+  },
+  {
+    "Field": "Hybrid average latency ms/sample",
+    "Value": 0.02429312916828108
+  }
+]

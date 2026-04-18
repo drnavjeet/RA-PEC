@@ -1,0 +1,7 @@
+experiment_name: dsdpm66_pec
+dataset:
+  name: dsdpm66
+  raw_root: data/raw/dsdpm66
+note: |
+  Replace the raw_root path and implement the dataset adapter in src/data/dsdpm66_placeholder.py
+  once the structured descriptors are available.
